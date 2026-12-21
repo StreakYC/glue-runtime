@@ -31,7 +31,8 @@
       "sys": true,
       "env": [
         "GLUE_DEV_PORT",
-        "GLUE_CLI_WS_ADDR"
+        "GLUE_CLI_WS_ADDR",
+        "GLUE_API_SERVER"
       ],
       "net": [
         "127.0.0.1"
