@@ -144,11 +144,15 @@ const credentials = glue.quickbooks.createCredentialFetcher({
 glue.quickbooks.onCustomerCreated(async (event) => {
   const { accessToken, realmId } = await credentials.get();
   console.log(event.type, event.intuitentityid, realmId);
-  const customer = await fetch(`https://quickbooks.api.com/v1/customers/${event.intuitentityid}`, {
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
+  const customer = await fetch(
+    `https://quickbooks.api.intuit.com/v3/company/${realmId}/customer/${event.intuitentityid}`,
+    {
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
     },
-  });
+  );
 }, {
   accountSelector: { realmId: "1234567890" },
 });
