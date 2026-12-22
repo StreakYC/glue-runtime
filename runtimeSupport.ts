@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Hono } from "hono";
 import { retry } from "@std/async/retry";
 import {
@@ -167,22 +168,21 @@ export function registerCredentialFetcher<T extends AccessTokenCredential | ApiK
 
   return {
     async get() {
+      const { glueDeploymentId, glueAuthHeader } = getBackendAuth();
       if (!glueDeploymentId || !glueAuthHeader) {
         throw new Error(
           "Credential fetcher must not be used before any trigger events have been received.",
         );
       }
-      const glueDeploymentId_ = glueDeploymentId;
-      const glueAuthHeader_ = glueAuthHeader;
       // retry on connection errors
       const res = await retry(async () => {
         const res = await fetch(
           `${Deno.env.get("GLUE_API_SERVER")}/glueInternal/deployments/${
-            encodeURIComponent(glueDeploymentId_)
+            encodeURIComponent(glueDeploymentId)
           }/accountInjections/${encodeURIComponent(type)}/${encodeURIComponent(resolvedLabel)}`,
           {
             headers: {
-              "Authorization": glueAuthHeader_,
+              "Authorization": glueAuthHeader,
             },
           },
         );
@@ -235,13 +235,12 @@ export function registerDelayedTask<T>(
       when: DelayedTaskSchedule,
       options?: DelayedTaskScheduleOptions,
     ): Promise<void> {
+      const { glueDeploymentId, glueAuthHeader } = getBackendAuth();
       if (!glueDeploymentId || !glueAuthHeader) {
         throw new Error(
           "DelayedTask.schedule must not be used before any trigger events have been received.",
         );
       }
-      const glueDeploymentId_ = glueDeploymentId;
-      const glueAuthHeader_ = glueAuthHeader;
 
       const at = resolveScheduleToDate(when).getTime();
       if (at - Date.now() > 30 * 24 * 60 * 60 * 1000) {
@@ -255,12 +254,12 @@ export function registerDelayedTask<T>(
       const res = await retry(async () => {
         const res = await fetch(
           `${Deno.env.get("GLUE_API_SERVER")}/glueInternal/deployments/${
-            encodeURIComponent(glueDeploymentId_)
+            encodeURIComponent(glueDeploymentId)
           }/delayedTasks/${encodeURIComponent(label)}/schedule`,
           {
             method: "POST",
             headers: {
-              "Authorization": glueAuthHeader_,
+              "Authorization": glueAuthHeader,
               "Content-Type": "application/json",
             },
             body: JSON.stringify(body),
@@ -316,21 +315,20 @@ export function registerSecretFetcher(
 
   return {
     async get(): Promise<string> {
+      const { glueDeploymentId, glueAuthHeader } = getBackendAuth();
       if (!glueDeploymentId || !glueAuthHeader) {
         throw new Error(
           "Secret fetcher must not be used before any trigger events have been received.",
         );
       }
-      const glueDeploymentId_ = glueDeploymentId;
-      const glueAuthHeader_ = glueAuthHeader;
       const res = await retry(async () => {
         const res = await fetch(
           `${Deno.env.get("GLUE_API_SERVER")}/glueInternal/deployments/${
-            encodeURIComponent(glueDeploymentId_)
+            encodeURIComponent(glueDeploymentId)
           }/secretInjections/${encodeURIComponent(resolvedLabel)}`,
           {
             headers: {
-              "Authorization": glueAuthHeader_,
+              "Authorization": glueAuthHeader,
             },
           },
         );
@@ -395,8 +393,19 @@ async function handleTrigger(event: TriggerEvent) {
 let hasScheduledInit = false;
 let hasInited = false;
 
-let glueDeploymentId: string | undefined;
-let glueAuthHeader: string | undefined;
+interface BackendAuth {
+  glueDeploymentId: string | undefined;
+  glueAuthHeader: string | undefined;
+}
+
+const backendAuthStorage = new AsyncLocalStorage<BackendAuth>();
+// Used by code that does not run as part of a trigger event, such as a timer
+// started at the top level.
+let latestBackendAuth: BackendAuth = { glueDeploymentId: undefined, glueAuthHeader: undefined };
+
+function getBackendAuth(): BackendAuth {
+  return backendAuthStorage.getStore() ?? latestBackendAuth;
+}
 
 /**
  * This function needs to be called when any triggers are registered. It
@@ -437,11 +446,17 @@ function scheduleInit() {
     app.post("/__glue__/triggerEvent", async (c) => {
       // TODO need to authenticate the request as coming from glue-backend.
 
-      glueDeploymentId = c.req.header("X-Glue-Deployment-Id");
-      glueAuthHeader = c.req.header("X-Glue-API-Auth-Header");
+      const backendAuth: BackendAuth = {
+        glueDeploymentId: c.req.header("X-Glue-Deployment-Id"),
+        glueAuthHeader: c.req.header("X-Glue-API-Auth-Header"),
+      };
+      latestBackendAuth = backendAuth;
 
       const body = TriggerEvent.parse(await c.req.json());
-      const { logs, error } = await runInLoggingContext(() => handleTrigger(body));
+      const { logs, error } = await backendAuthStorage.run(
+        backendAuth,
+        () => runInLoggingContext(() => handleTrigger(body)),
+      );
       const response: TriggerEventResponse = { logs, error };
       return c.json(response);
     });
