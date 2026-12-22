@@ -32,8 +32,7 @@ export class Google {
    *
    * // Use the fetcher to get credentials when needed
    * glue.webhook.onGet(async (_event) => {
-   *   const cred = await googleCredFetcher();
-   *   console.log("Google access token:", cred);
+   *   const cred = await googleCredFetcher.get();
    *   // Use cred.accessToken for API calls
    * });
    * ```
