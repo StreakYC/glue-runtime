@@ -370,15 +370,16 @@ export class Slack {
    * @returns the id of the channel or undefined if it doesn't exist.
    */
   async getChannelId(client: WebClient, channelName: string): Promise<string> {
-    const cachedResult = cachedChannelNamesToIds?.get(channelName);
+    const cachedResult = cachedChannelNamesToIdsByToken.get(client.token)?.get(channelName);
     if (cachedResult) {
       return cachedResult;
     }
 
     // if not in the cache, refresh the cache
-    cachedChannelNamesToIds = await getChannelNamesToIds(client);
+    const channelNamesToIds = await getChannelNamesToIds(client);
+    cachedChannelNamesToIdsByToken.set(client.token, channelNamesToIds);
 
-    const newCachedResult = cachedChannelNamesToIds.get(channelName);
+    const newCachedResult = channelNamesToIds.get(channelName);
     if (!newCachedResult) {
       throw new Error("Channel not found");
     }
@@ -386,7 +387,7 @@ export class Slack {
   }
 }
 
-let cachedChannelNamesToIds: Map<string, string> | undefined;
+const cachedChannelNamesToIdsByToken = new Map<string | undefined, Map<string, string>>();
 
 const isPlatformError = (e: unknown): e is WebAPIPlatformError =>
   // deno-lint-ignore no-explicit-any
